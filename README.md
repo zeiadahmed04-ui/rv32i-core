@@ -1,129 +1,217 @@
-# RV32I Pipelined Processor Group Project
+# 5-Stage Pipelined RV32I Processor
 
-**Team Size:** 4–6 students · **ISA:** RV32I · **Toolchain:** SystemVerilog + Verilator 5.0+ + Python 3  
-**Final Deadline:** Tuesday, December 22, 2026 *(No late submissions accepted)*
+A 5-stage pipelined **RV32I** processor written in SystemVerilog, verified with **Verilator 5** against a Python golden reference model. The design is built up in phases: a baseline datapath, then hazard handling, branch prediction and precise exceptions, and finally a cache and TLB memory hierarchy.
 
-This repository is the starter skeleton for building a 5-stage pipelined **RV32I** processor in SystemVerilog. It includes a working datapath skeleton (`rtl/`), module stubs for all phases, a standalone RV32I assembler (`sw/asm.py`), an expanded reference simulator (`sw/golden_model.py`), and a Verilator testbench harness (`tb/tb_core.sv`).
+**Team:** <Name 1 (ID)>, <Name 2 (ID)>, <Name 3 (ID)>, <Name 4 (ID)>
+**ISA:** RV32I (32-bit base integer) · **Toolchain:** SystemVerilog, Verilator 5.0+, Python 3, GTKWave
+**Demo video:** <link>
 
 ---
 
-## 1. Project Phases & Outline
+## 1. What We Are Building
 
-The phases below are provided purely as a structured outline to guide your implementation and verification before the final submission.
+A classic in-order pipeline with five stages:
 
-| Phase | Core Scope & Objectives | Key Starter Files |
+```text
+ IF ──► ID ──► EX ──► MEM ──► WB
+ fetch  decode  ALU /   data    register
+        + imm   branch  access  write-back
+        gen     + fwd
+```
+
+| Stage | Responsibilities |
+| :--- | :--- |
+| **IF** | PC register, instruction fetch, next-PC selection (sequential, predicted, or redirected) |
+| **ID** | Instruction decode, control signal generation (`ctrl_t`), immediate generation, register file read |
+| **EX** | ALU operations, forwarding muxes, branch condition evaluation and target calculation |
+| **MEM** | Load/store access, alignment checks |
+| **WB** | Result selection and register file write (with WB-to-ID bypass) |
+
+Pipeline registers sit between each pair of stages. The top level (`core_top.sv`) wires the stages together with the hazard unit, branch predictor, and memory hierarchy.
+
+---
+
+## 2. Features by Phase
+
+### Phase 0 — Baseline Datapath
+- Unmodified 5-stage datapath running hazard-free programs (dependencies spaced by 3+ instructions).
+- Covers ALU ops, `lui`, `sw`, `lw`, and `ebreak`.
+- Own smoke test in `tb/programs/phase0_basic.s`, checked against the golden model.
+
+### Phase 1 — Pipeline Hazards
+- **Full forwarding** from `EX/MEM` and `MEM/WB` into `EX`, with `EX/MEM` taking priority.
+- **`x0` protection:** `x0` is never forwarded from.
+- **Load-use stall:** one-cycle bubble when an instruction needs a value from a load immediately before it.
+- At least 5 directed hazard tests (RAW chains, priority conflicts, load-use, `x0` writes, etc.).
+
+### Phase 2 — Branches and Exceptions
+- All RV32I branches: `BEQ`, `BNE`, `BLT`, `BGE`, `BLTU`, `BGEU`.
+- **Precise exceptions** with pipeline flush and handler redirect for:
+  - `ECALL`
+  - illegal instruction
+  - misaligned load/store
+- **Branch prediction:** static not-taken baseline, upgraded to a **2-bit saturating-counter BHT + BTB**.
+- CPI and misprediction rate comparison, static vs. dynamic.
+
+### Phase 3 — Memory Hierarchy
+- **Cache** (direct-mapped or 2-way set-associative) in front of memory.
+- **TLB** (4–8 entries) with a single-level page table walk.
+- Hit-rate and CPI measurements on locality traces.
+
+### Bonus (Optional) — Assertions and Coverage
+- Assertions for at least 4 pipeline invariants (no double retirement, no forwarding from squashed slots, bounded exception redirect, ...).
+- Functional coverage over hazards, branches, exceptions, and cache/TLB events.
+
+---
+
+## 3. Status
+
+Update this table as the project progresses.
+
+| Phase | Status | Notes |
 | :--- | :--- | :--- |
-| **Phase 0: Baseline Datapath Check** | Write your own simple **hazard-free** RV32I assembly program (spacing dependencies by 3+ instructions/`nop`s, covering ALU ops, `lui`, `sw`, `lw`, and `ebreak`) to verify the unmodified 5-stage pipeline passes against `sw/golden_model.py` and inspect its waveform in `dump.vcd`. | `tb/programs/phase0_basic.s`, `sw/asm.py` |
-| **Phase 1: Pipeline Hazards** | Implement full forwarding (`EX/MEM` & `MEM/WB` → `EX`) with priority, `x0` protection, and 1-cycle load-use stalling. Write at least 5 directed `.s` hazard tests. | `rtl/hazard_unit.sv`, `rtl/core_top.sv` |
-| **Phase 2: Exceptions & Branch Prediction** | Add RV32I branches (`BEQ/BNE/BLT/BGE/BLTU/BGEU`), precise exceptions (`ECALL`, illegal instruction, misaligned load/store) with pipeline flush & handler redirect, and upgrade static not-taken prediction to a **2-bit saturating-counter BHT + BTB**. Measure static vs. dynamic CPI and misprediction rate. | `rtl/branch_predictor.sv`, `rtl/id_stage.sv`, `rtl/ex_stage.sv`, `rtl/core_top.sv` |
-| **Phase 3: Memory Hierarchy** | Insert a direct-mapped or 2-way set-associative **cache** and a 4–8 entry **TLB** (with single-level page table walk) in front of memory. Measure cache/TLB hit rates and CPI impact on locality traces. | `rtl/cache.sv`, `rtl/tlb.sv`, `rtl/if_stage.sv`, `rtl/mem_stage.sv` |
-| **Bonus: Assertions & Coverage *(Optional)*** | Add Verilator-compatible assertions (`assert`) for at least 4 pipeline invariants (e.g., no double-retirement, no forwarding from squashed slots, bounded exception redirect) and functional coverage points (`cover` / `--coverage`) across hazards, branches, exceptions, and cache/TLB events. | `rtl/core_top.sv`, `tb/tb_core.sv` |
+| 0 — Baseline | ☐ | |
+| 1 — Hazards | ☐ | |
+| 2 — Branches and exceptions | ☐ | |
+| 3 — Cache and TLB | ☐ | |
+| Bonus — Assertions and coverage | ☐ | |
 
 ---
 
-## 2. Repository Layout
+## 4. Repository Layout
 
 ```text
 rv32i-core/
 ├── rtl/
 │   ├── rv32i_pkg.sv          # Shared enums and ctrl_t struct
-│   ├── regfile.sv            # 32x32 register file (with WB-to-ID bypass)
-│   ├── alu.sv                # 32-bit RV32I ALU
-│   ├── imem.sv, dmem.sv      # Ideal instruction and data memories
-│   ├── if_stage.sv           # Fetch stage
-│   ├── id_stage.sv           # Decode + ImmGen stage
+│   ├── regfile.sv            # 32x32 register file with WB-to-ID bypass
+│   ├── alu.sv                # 32-bit ALU
+│   ├── imem.sv, dmem.sv      # Ideal instruction / data memories
+│   ├── if_stage.sv           # Fetch
+│   ├── id_stage.sv           # Decode + immediate generation
 │   ├── ex_stage.sv           # Execute + forwarding muxes
-│   ├── mem_stage.sv          # Memory stage
-│   ├── wb_stage.sv           # Writeback stage
-│   ├── hazard_unit.sv        # [Phase 1 STUB]
-│   ├── branch_predictor.sv   # [Phase 2 STUB]
-│   ├── cache.sv              # [Phase 3 STUB]
-│   ├── tlb.sv                # [Phase 3 STUB]
-│   └── core_top.sv           # Top-level 5-stage pipeline
+│   ├── mem_stage.sv          # Memory access
+│   ├── wb_stage.sv           # Write-back
+│   ├── hazard_unit.sv        # Forwarding and stall logic (Phase 1)
+│   ├── branch_predictor.sv   # BHT + BTB (Phase 2)
+│   ├── cache.sv              # Cache (Phase 3)
+│   ├── tlb.sv                # TLB + page table walk (Phase 3)
+│   └── core_top.sv           # Top-level pipeline
 ├── tb/
-│   ├── tb_core.sv            # Verilator testbench (dumps dump.vcd & retire_log.txt)
-│   └── programs/
-│       ├── phase0_basic.s    # [Phase 0 STUB] Write your own hazard-free smoke test
-│       ├── sample_hazards.s  # Phase 1 hazard test (FAILS until hazard_unit is done)
-│       └── sample_branch.s   # Phase 2 loop/branch test (requires Phase 2 RTL)
+│   ├── tb_core.sv            # Verilator testbench (writes dump.vcd, retire_log.txt)
+│   └── programs/             # Assembly test programs (.s / .hex)
 ├── sw/
-│   ├── asm.py                # Standalone RV32I assembler (.s -> .hex)
-│   ├── golden_model.py       # Reference RV32I simulator (Phases 0–3)
-│   └── run_test.py           # Cross-platform assemble + simulate + diff runner
+│   ├── asm.py                # RV32I assembler (.s -> .hex)
+│   ├── golden_model.py       # Reference simulator
+│   └── run_test.py           # Assemble + simulate + diff runner
 ├── docs/
-│   └── report_template.md    # Final report template (cover page, testbenches, AI usage)
-└── Makefile                  # Verilator 5 build & test targets
+│   └── report_template.md    # Final report template
+└── Makefile                  # Verilator build and test targets
 ```
 
 ---
 
-## 3. Environment Setup
+## 5. Setup
 
-Use the same **Verilator 5.0+** environment verified during the Full Adder warm-up, plus **Python 3**:
+**Ubuntu / WSL:**
+```bash
+sudo apt update
+sudo apt install -y verilator build-essential make git python3 gtkwave
+```
 
-* **Recommended (WSL Ubuntu 24.04 / Native Linux):**
-  ```bash
-  sudo apt update
-  sudo apt install -y verilator build-essential make git python3 gtkwave
-  ```
-* **Windows without WSL (MSYS2 UCRT64 terminal):**
-  ```bash
-  pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-verilator mingw-w64-ucrt-x86_64-gcc make git mingw-w64-ucrt-x86_64-python
-  ```
-* **macOS:**
-  ```bash
-  brew install verilator make git python
-  ```
+**macOS:**
+```bash
+brew install verilator make git python
+```
+
+**Windows (MSYS2 UCRT64):**
+```bash
+pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-verilator mingw-w64-ucrt-x86_64-gcc make git mingw-w64-ucrt-x86_64-python
+```
+
+Verilator 5.0 or newer is required.
 
 ---
 
-## 4. Writing & Running Tests
+## 6. Build and Test
 
-### Step 1: Complete Phase 0 (Your Own Hazard-Free Smoke Test)
-Open `tb/programs/phase0_basic.s` and write a simple RV32I program with **no data hazards, no branches, and no exceptions** (keep at least 3 independent instructions or `nop`s between any register write and a subsequent read, and end with `ebreak`). Then run:
 ```bash
+# Phase 0 smoke test
 make test PROGRAM=tb/programs/phase0_basic.s
-```
-Your program should compile cleanly and print **`PASS`** on the unmodified starter RTL, confirming you understand the datapath, assembler, and golden-model verification flow.
 
-### Step 2: Run the Phase 1 Hazard Test
-Next, run the default test target (`tb/programs/sample_hazards.s`):
-```bash
+# Default test (Phase 1 hazard program)
 make test
-```
-With the unmodified `hazard_unit.sv` stub, `sample_hazards.s` will **FAIL** the trace diff because `x3`, `x4`, `x5`, and `x6` suffer from unresolved RAW and load-use hazards. Once you implement `rtl/hazard_unit.sv`, `make test` should print **`PASS`**.
 
-### Step 3: Run Any Custom Assembly Program
-Write a `.s` file in `tb/programs/` ending with `ebreak`, then run:
-```bash
+# Any custom program (must end with ebreak)
 make test PROGRAM=tb/programs/my_test.s
-```
-`sw/run_test.py` automatically assembles `.s` → `.hex`, runs your Verilator RTL simulation, runs `sw/golden_model.py`, and diffs `retire_log.txt` against `golden_log.txt`.
 
-### Inspect Waveforms (Required for Your Demo)
-Every run generates `dump.vcd` in the repository root:
+# Clean build artifacts (required before zipping for submission)
+make clean
+```
+
+Each `make test` run:
+
+1. Assembles the `.s` file to `.hex` with `sw/asm.py`.
+2. Simulates the RTL in Verilator, producing `retire_log.txt` and `dump.vcd`.
+3. Runs `sw/golden_model.py` to produce `golden_log.txt`.
+4. Diffs the two logs and prints **PASS** or **FAIL**.
+
+**Waveforms:**
 ```bash
 gtkwave dump.vcd
 ```
-*(Or click `dump.vcd` inside VS Code using the **WaveTrace** extension.)*
 
 ---
 
-## 5. Final Submission Guidelines
+## 7. Verification Strategy
 
-* **Submission Platform:** Google Classroom
-* **Submission Rule:** **One submission per group** (only one team member submits on behalf of the group; all group members' names and student IDs must be clearly listed on the **cover page** of the PDF report).
-* **Deadline:** **Tuesday, December 22, 2026** — **No late submissions will be accepted.**
+- **Golden-model comparison:** every program's retirement trace from the RTL must match the reference simulator exactly.
+- **Directed tests:** hand-written assembly per feature (forwarding paths, load-use, each branch type, each exception type, cache and TLB hit/miss/eviction cases).
+- **Performance measurement:** CPI for static vs. dynamic prediction; cache and TLB hit rates on locality traces.
+- **Waveform inspection:** key scenarios are checked in `dump.vcd` and screenshotted in the report.
 
-Each group must submit the following three items on Google Classroom:
+| Test | Phase | What it covers |
+| :--- | :--- | :--- |
+| `phase0_basic.s` | 0 | Hazard-free ALU, `lui`, `lw`/`sw`, `ebreak` |
+| `sample_hazards.s` | 1 | RAW and load-use hazards |
+| `sample_branch.s` | 2 | Loop / branch behavior |
+| <add your own> | | |
 
-1. **One ZIP Folder Containing All Project Files (`Group<N>_rv32i.zip`):**
-   * Run `make clean` before zipping.
-   * Include all modified `rtl/`, `tb/` (including `phase0_basic.s` and all custom testbenches and `.s`/`.hex` test cases), `sw/`, and `Makefile`.
-2. **Final PDF Report (based on `docs/report_template.md`):**
-   * **Cover Page:** Group number, all team members' full names, student IDs, and individual contributions (plus the demo video link for reference).
-   * **Verification Documentation:** Detailed coverage of **all testbenches and test cases** built to verify Phases 0–3 (and Bonus if attempted), including CPI comparisons (Phase 2), cache/TLB hit-rate measurements (Phase 3), and waveform screenshots.
-   * **Explicit AI Usage Section in Every Phase:** Document the AI tools and prompts used, what was generated, and how your team verified, corrected, or rejected the output against Verilator waveforms and the RV32I specification.
-3. **Link to the Demo Video (~15 minutes):**
-   * Record a clear ~15-minute demo video (e.g., uploaded to Google Drive / YouTube unlisted with view access enabled) running your testbenches in Verilator and walking through `dump.vcd` waveforms verifying baseline execution, hazards, branch prediction & precise exceptions, and cache/TLB behavior.
-   * **Mandatory Participation:** **All group members must present and participate in the demo video**, clearly demonstrating their own individual contribution to the design and verification.
+---
+
+## 8. Results
+
+*(Fill in as measurements are collected.)*
+
+| Metric | Value |
+| :--- | :--- |
+| CPI, static not-taken | |
+| CPI, 2-bit BHT + BTB | |
+| Branch misprediction rate | |
+| Cache hit rate | |
+| TLB hit rate | |
+
+---
+
+## 9. Team Contributions
+
+| Member | Student ID | Contribution |
+| :--- | :--- | :--- |
+|zyad yasser |91240334 | phase 0 & 1 |
+| | | |
+| | | |
+| | | |
+
+---
+
+## 10. AI Usage
+
+Each phase's section of the final report documents which AI tools and prompts were used, what they produced, and how the output was verified, corrected, or rejected against Verilator waveforms and the RV32I specification.
+
+---
+
+## 11. Submission
+
+- **Deadline:** Tuesday, December 22, 2026 (no late submissions).
+- **Platform:** Google Classroom, one submission per group.
+- **Deliverables:** `Group<N>_rv32i.zip` (run `make clean` first), the final PDF report, and the ~15-minute demo video link with all members participating.
