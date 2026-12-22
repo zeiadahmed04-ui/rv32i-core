@@ -58,6 +58,37 @@ module tb_core;
     $finish;
   end
 
+  // ---------------- Performance counters ----------------
+  int n_retired;
+  int n_ctrl;     // Branches + jumps resolved in EX
+  int n_mispred;
+
+  logic ebreak_ahead;
+  assign ebreak_ahead = dut.exmem_ctrl_q.is_ebreak || dut.memwb_ctrl_q.is_ebreak;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      n_retired <= 0;
+      n_ctrl    <= 0;
+      n_mispred <= 0;
+    end else begin
+      if (dut.memwb_valid_q)                    n_retired <= n_retired + 1;
+      // Skip anything behind an EBREAK: it never retires
+      if (dut.bp_update_en && !ebreak_ahead) begin
+        n_ctrl <= n_ctrl + 1;
+        if (dut.mispredict_ex) n_mispred <= n_mispred + 1;
+      end
+    end
+  end
+
+  final begin
+    $display("perf: cycles=%0d retired=%0d CPI=%0.3f",
+             cycle_count, n_retired, real'(cycle_count) / real'(n_retired));
+    $display("perf: branches+jumps=%0d mispredicted=%0d rate=%0.1f%%",
+             n_ctrl, n_mispred,
+             (n_ctrl == 0) ? 0.0 : 100.0 * real'(n_mispred) / real'(n_ctrl));
+  end
+
   logic [31:0] retire_pc;
   assign retire_pc = dut.memwb_pc4_q - 32'd4;
 

@@ -18,7 +18,10 @@ module core_top import rv32i_pkg::*; #(
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
   logic        exception_ex;       // Instruction in EX raises an exception
-  logic        redirect_ex;        // Jump, taken branch or exception
+  logic        redirect_ex;        // Misprediction or exception
+  logic        mispredict_ex;      // Fetch followed the wrong path
+  logic        if_pred_taken;
+  logic [31:0] if_pred_target;
   logic [31:0] redirect_target_ex;
 
   if_stage if_stage_inst (
@@ -28,26 +31,53 @@ module core_top import rv32i_pkg::*; #(
       .pc_sel_jump   (redirect_ex),
       .pc_jump_target(redirect_target_ex),
       .pc_out        (if_pc),
-      .instr_out     (if_instr)
+      .instr_out     (if_instr),
+      .pred_taken    (if_pred_taken),
+      .pred_target   (if_pred_target)
+  );
+
+  // ============== Branch predictor ==============
+  logic        bp_update_en;
+  logic [31:0] idex_pc_q;
+
+  branch_predictor branch_predictor_inst (
+      .clk           (clk),
+      .rst_n         (rst_n),
+      .fetch_pc      (if_pc),
+      .pred_taken    (if_pred_taken),
+      .pred_target   (if_pred_target),
+      .update_en     (bp_update_en),
+      .update_pc     (idex_pc_q),
+      .update_is_jump(idex_ctrl_q.is_jump),
+      .update_taken  (jump_taken_ex),
+      .update_target (jump_target_ex)
   );
 
   // ============== IF/ID register ==============
   logic        ifid_valid_q;
   logic [31:0] ifid_pc_q, ifid_instr_q;
+  logic        ifid_pred_taken_q;
+  logic [31:0] ifid_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (!stall_id) begin
       ifid_valid_q <= 1'b1;
       ifid_pc_q    <= if_pc;
       ifid_instr_q <= if_instr;
+      ifid_pred_taken_q  <= if_pred_taken;
+      ifid_pred_target_q <= if_pred_target;
     end
   end
 
@@ -77,7 +107,9 @@ module core_top import rv32i_pkg::*; #(
 
   // ============== ID/EX register ==============
   logic        idex_valid_q;
-  logic [31:0] idex_pc_q, idex_rs1_q, idex_rs2_q, idex_imm_q;
+  logic        idex_pred_taken_q;
+  logic [31:0] idex_pred_target_q;
+  logic [31:0] idex_rs1_q, idex_rs2_q, idex_imm_q;
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
 
@@ -92,6 +124,8 @@ module core_top import rv32i_pkg::*; #(
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
@@ -102,6 +136,8 @@ module core_top import rv32i_pkg::*; #(
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else begin
       idex_valid_q    <= ifid_valid_q;
       idex_ctrl_q     <= ifid_valid_q ? id_ctrl : '0;
@@ -112,6 +148,8 @@ module core_top import rv32i_pkg::*; #(
       idex_rs1_addr_q <= id_rs1_addr;
       idex_rs2_addr_q <= id_rs2_addr;
       idex_rd_addr_q  <= id_rd_addr;
+      idex_pred_taken_q  <= ifid_pred_taken_q;
+      idex_pred_target_q <= ifid_pred_target_q;
     end
   end
 
@@ -152,8 +190,18 @@ module core_top import rv32i_pkg::*; #(
   assign exception_ex = idex_valid_q &&
                         (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || misaligned);
 
-  assign redirect_ex        = exception_ex || jump_taken_ex;
-  assign redirect_target_ex = exception_ex ? TRAP_VECTOR : jump_target_ex;
+  // ========== Branch resolution (in EX) ==========
+  // Wrong if the direction differs, or taken to a different target
+  assign mispredict_ex = idex_valid_q &&
+                         ((jump_taken_ex != idex_pred_taken_q) ||
+                          (jump_taken_ex && (jump_target_ex != idex_pred_target_q)));
+
+  assign bp_update_en = idex_valid_q &&
+                        (idex_ctrl_q.is_branch || idex_ctrl_q.is_jump);
+
+  assign redirect_ex        = exception_ex || mispredict_ex;
+  assign redirect_target_ex = exception_ex  ? TRAP_VECTOR    :
+                              jump_taken_ex ? jump_target_ex : (idex_pc_q + 32'd4);
 
   // Trap record for waveforms (same numbering as RISC-V mcause / mepc)
   logic [31:0] trap_pc_q, trap_cause_q;
