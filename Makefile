@@ -47,7 +47,7 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          -GTLB_ENTRIES=$(TLB_ENTRIES) \
          --Mdir $(BUILD_DIR)
 
-.PHONY: all build test assemble clean
+.PHONY: all build test assemble clean cov
 
 all: test
 
@@ -59,8 +59,14 @@ $(SIM_BIN): $(RTL_SRCS) $(TB_SRCS)
 test: build
 	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES) --trap-vector $(TRAP_VECTOR) $(SIM_ARGS)
 
+# Bonus: run every program in all modes and merge functional coverage
+cov:
+	$(VERILATOR) $(filter-out --binary,$(VFLAGS)) --cc --exe --build --coverage-user \
+		--Mdir obj_dir_cov $(RTL_SRCS) $(TB_SRCS) $(abspath tb/cov_main.cpp) -o V$(TOP_MODULE)
+	$(PYTHON) sw/coverage.py --sim obj_dir_cov/V$(TOP_MODULE) --trap-vector $(TRAP_VECTOR)
+
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 clean:
-	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+	rm -rf $(BUILD_DIR) obj_dir_cov coverage_out *.vcd retire_log.txt golden_log.txt
