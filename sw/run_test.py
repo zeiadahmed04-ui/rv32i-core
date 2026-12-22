@@ -20,9 +20,9 @@ def main():
     parser = argparse.ArgumentParser(description="Run RV32I RTL vs Golden Model")
     parser.add_argument("program", help="Path to .s or .hex test program")
     parser.add_argument("--sim", default="obj_dir/Vtb_core", help="Path to Verilator binary")
-    parser.add_argument("--max-cycles", type=int, default=1000)
+    parser.add_argument("--max-cycles", type=int, default=100000)
     parser.add_argument("--trap-vector", default=None, help="Optional Phase 2 trap handler PC")
-    args = parser.parse_args()
+    args, sim_args = parser.parse_known_args()  # +IDEAL, +STATIC, +REMAP
 
     prog_path = args.program
     if prog_path.endswith(".s"):
@@ -42,7 +42,7 @@ def main():
 
     print(f"== Running RTL simulation on {hex_path} ==")
     subprocess.run(
-        [sim_bin, f"+PROGRAM={hex_path}", f"+MAX_CYCLES={args.max_cycles}"],
+        [sim_bin, f"+PROGRAM={hex_path}", f"+MAX_CYCLES={args.max_cycles}", *sim_args],
         check=True,
     )
 

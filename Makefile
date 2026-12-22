@@ -8,7 +8,14 @@ BUILD_DIR  = obj_dir
 SIM_BIN    = $(BUILD_DIR)/V$(TOP_MODULE)
 
 PROGRAM    ?= tb/programs/sample_hazards.s
-MAX_CYCLES ?= 1000
+MAX_CYCLES ?= 100000
+SIM_ARGS   ?=
+# Phase 3 configuration (run 'make clean' after changing these)
+IC_SETS ?= 16
+IC_WAYS ?= 2
+DC_SETS ?= 16
+DC_WAYS ?= 2
+TLB_ENTRIES ?= 8
 TRAP_VECTOR ?= 0x100
 
 # List rv32i_pkg.sv first so all modules see shared types
@@ -35,6 +42,9 @@ VFLAGS = --binary --timing --trace --assert -Wall \
          --timescale 1ns/1ps \
          -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
          --top-module $(TOP_MODULE) \
+         -GIC_SETS=$(IC_SETS) -GIC_WAYS=$(IC_WAYS) \
+         -GDC_SETS=$(DC_SETS) -GDC_WAYS=$(DC_WAYS) \
+         -GTLB_ENTRIES=$(TLB_ENTRIES) \
          --Mdir $(BUILD_DIR)
 
 .PHONY: all build test assemble clean
@@ -47,7 +57,7 @@ $(SIM_BIN): $(RTL_SRCS) $(TB_SRCS)
 	$(VERILATOR) $(VFLAGS) $(RTL_SRCS) $(TB_SRCS)
 
 test: build
-	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES) --trap-vector $(TRAP_VECTOR)
+	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES) --trap-vector $(TRAP_VECTOR) $(SIM_ARGS)
 
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)

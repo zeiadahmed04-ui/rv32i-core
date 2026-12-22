@@ -11,12 +11,21 @@
 // ============================================================
 `timescale 1ns/1ps
 
-module tb_core;
+module tb_core #(
+    // Override with: make ... DC_WAYS=1 DC_SETS=32 TLB_ENTRIES=4
+    parameter int IC_SETS = 16, parameter int IC_WAYS = 2,
+    parameter int DC_SETS = 16, parameter int DC_WAYS = 2,
+    parameter int TLB_ENTRIES = 8
+);
 
   logic clk   = 1'b0;
   logic rst_n = 1'b0;
 
-  core_top dut (
+  core_top #(
+      .IC_SETS(IC_SETS), .IC_WAYS(IC_WAYS),
+      .DC_SETS(DC_SETS), .DC_WAYS(DC_WAYS),
+      .TLB_ENTRIES(TLB_ENTRIES)
+  ) dut (
       .clk  (clk),
       .rst_n(rst_n)
   );
@@ -32,7 +41,7 @@ module tb_core;
     if (!$value$plusargs("PROGRAM=%s", program_hex))
       program_hex = "tb/programs/sample_hazards.hex";
     if (!$value$plusargs("MAX_CYCLES=%d", max_cycles))
-      max_cycles = 1000;
+      max_cycles = 100000;
 
     $dumpfile("dump.vcd");
     $dumpvars(0, tb_core);
@@ -72,7 +81,7 @@ module tb_core;
       n_ctrl    <= 0;
       n_mispred <= 0;
     end else begin
-      if (dut.memwb_valid_q)                    n_retired <= n_retired + 1;
+      if (dut.memwb_valid_q && dut.pipe_advance) n_retired <= n_retired + 1;
       // Skip anything behind an EBREAK: it never retires
       if (dut.bp_update_en && !ebreak_ahead) begin
         n_ctrl <= n_ctrl + 1;
@@ -81,7 +90,19 @@ module tb_core;
     end
   end
 
+  function automatic real pct(int hit, int miss);
+    return (hit + miss == 0) ? 0.0 : 100.0 * real'(hit) / real'(hit + miss);
+  endfunction
+
+  task automatic report(string name, int hit, int miss);
+    $display("mem: %-6s hits=%0d misses=%0d hit_rate=%0.1f%%", name, hit, miss, pct(hit, miss));
+  endtask
+
   final begin
+    report("icache", dut.if_stage_inst.icache_inst.n_hit,   dut.if_stage_inst.icache_inst.n_miss);
+    report("dcache", dut.mem_stage_inst.dcache_inst.n_hit,  dut.mem_stage_inst.dcache_inst.n_miss);
+    report("itlb",   dut.if_stage_inst.itlb_inst.n_hit,     dut.if_stage_inst.itlb_inst.n_miss);
+    report("dtlb",   dut.mem_stage_inst.dtlb_inst.n_hit,    dut.mem_stage_inst.dtlb_inst.n_miss);
     $display("perf: cycles=%0d retired=%0d CPI=%0.3f",
              cycle_count, n_retired, real'(cycle_count) / real'(n_retired));
     $display("perf: branches+jumps=%0d mispredicted=%0d rate=%0.1f%%",
@@ -95,7 +116,7 @@ module tb_core;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       // Held in reset: no trace logging
-    end else if (dut.memwb_valid_q) begin
+    end else if (dut.memwb_valid_q && dut.pipe_advance) begin
       if (dut.memwb_ctrl_q.is_ebreak) begin
         $fclose(trace_fd);
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles (%s)",

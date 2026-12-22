@@ -6,11 +6,21 @@
 // rename those signals without updating tb/tb_core.sv.
 // ============================================================
 module core_top import rv32i_pkg::*; #(
-    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100  // Exception handler PC
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100, // Exception handler PC
+    parameter int IC_SETS     = 16,  // Phase 3 memory hierarchy
+    parameter int IC_WAYS     = 2,
+    parameter int DC_SETS     = 16,
+    parameter int DC_WAYS     = 2,
+    parameter int TLB_ENTRIES = 8
 ) (
     input logic clk,
     input logic rst_n
 );
+
+  // ========= Phase 3: global memory stall =========
+  // A TLB/cache miss in IF or MEM freezes the whole pipeline.
+  logic if_ready, mem_ready, pipe_advance;
+  assign pipe_advance = if_ready && mem_ready;
 
   // ================= IF =================
   logic [31:0] if_pc, if_instr;
@@ -24,16 +34,18 @@ module core_top import rv32i_pkg::*; #(
   logic [31:0] if_pred_target;
   logic [31:0] redirect_target_ex;
 
-  if_stage if_stage_inst (
+  if_stage #(.SETS(IC_SETS), .WAYS(IC_WAYS), .TLB_ENTRIES(TLB_ENTRIES)) if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
-      .stall         (stall_if),
-      .pc_sel_jump   (redirect_ex),
+      .stall         (stall_if || !pipe_advance),
+      .pc_sel_jump   (redirect_ex && pipe_advance),
       .pc_jump_target(redirect_target_ex),
       .pc_out        (if_pc),
       .instr_out     (if_instr),
       .pred_taken    (if_pred_taken),
-      .pred_target   (if_pred_target)
+      .pred_target   (if_pred_target),
+      .advance       (pipe_advance),
+      .ready         (if_ready)
   );
 
   // ============== Branch predictor ==============
@@ -66,13 +78,13 @@ module core_top import rv32i_pkg::*; #(
       ifid_instr_q <= 32'h0000_0013; // NOP
       ifid_pred_taken_q  <= 1'b0;
       ifid_pred_target_q <= 32'd0;
-    end else if (redirect_ex) begin
+    end else if (pipe_advance && redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
       ifid_pred_taken_q  <= 1'b0;
       ifid_pred_target_q <= 32'd0;
-    end else if (!stall_id) begin
+    end else if (pipe_advance && !stall_id) begin
       ifid_valid_q <= 1'b1;
       ifid_pc_q    <= if_pc;
       ifid_instr_q <= if_instr;
@@ -126,7 +138,7 @@ module core_top import rv32i_pkg::*; #(
       idex_rd_addr_q  <= 5'd0;
       idex_pred_taken_q  <= 1'b0;
       idex_pred_target_q <= 32'd0;
-    end else if (redirect_ex || bubble_ex) begin
+    end else if (pipe_advance && (redirect_ex || bubble_ex)) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -138,7 +150,7 @@ module core_top import rv32i_pkg::*; #(
       idex_rd_addr_q  <= 5'd0;
       idex_pred_taken_q  <= 1'b0;
       idex_pred_target_q <= 32'd0;
-    end else begin
+    end else if (pipe_advance) begin
       idex_valid_q    <= ifid_valid_q;
       idex_ctrl_q     <= ifid_valid_q ? id_ctrl : '0;
       idex_pc_q       <= ifid_pc_q;
@@ -196,7 +208,7 @@ module core_top import rv32i_pkg::*; #(
                          ((jump_taken_ex != idex_pred_taken_q) ||
                           (jump_taken_ex && (jump_target_ex != idex_pred_target_q)));
 
-  assign bp_update_en = idex_valid_q &&
+  assign bp_update_en = idex_valid_q && pipe_advance &&
                         (idex_ctrl_q.is_branch || idex_ctrl_q.is_jump);
 
   assign redirect_ex        = exception_ex || mispredict_ex;
@@ -210,7 +222,7 @@ module core_top import rv32i_pkg::*; #(
     if (!rst_n) begin
       trap_pc_q    <= 32'd0;
       trap_cause_q <= 32'd0;
-    end else if (exception_ex) begin
+    end else if (exception_ex && pipe_advance) begin
       trap_pc_q <= idex_pc_q;
       if (idex_ctrl_q.illegal)       trap_cause_q <= 32'd2;   // Illegal instruction
       else if (idex_ctrl_q.is_ecall) trap_cause_q <= 32'd11;  // ECALL
@@ -232,7 +244,7 @@ module core_top import rv32i_pkg::*; #(
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
-    end else begin
+    end else if (pipe_advance) begin
       exmem_valid_q      <= idex_valid_q && !exception_ex;
       exmem_ctrl_q       <= exception_ex ? '0 : idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
@@ -245,8 +257,11 @@ module core_top import rv32i_pkg::*; #(
   // ================= MEM =================
   logic [31:0] mem_rdata;
 
-  mem_stage mem_stage_inst (
+  mem_stage #(.SETS(DC_SETS), .WAYS(DC_WAYS), .TLB_ENTRIES(TLB_ENTRIES)) mem_stage_inst (
       .clk       (clk),
+      .rst_n     (rst_n),
+      .advance   (pipe_advance),
+      .ready     (mem_ready),
       .valid     (exmem_valid_q),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
@@ -271,7 +286,7 @@ module core_top import rv32i_pkg::*; #(
       memwb_rd_addr_q     <= 5'd0;
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
-    end else begin
+    end else if (pipe_advance) begin
       memwb_valid_q       <= exmem_valid_q;
       memwb_ctrl_q        <= exmem_ctrl_q;
       memwb_alu_result_q  <= exmem_alu_result_q;
