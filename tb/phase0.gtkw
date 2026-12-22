@@ -1,0 +1,53 @@
+[dumpfile] "dump.vcd"
+[timestart] 0
+[treeopen] TOP.
+[sst_width] 200
+[signals_width] 260
+@200
+-Clock
+@28
+TOP.tb_core.clk
+@28
+TOP.tb_core.rst_n
+@200
+-Fetch_Decode
+@22
+TOP.tb_core.dut.if_pc[31:0]
+@22
+TOP.tb_core.dut.if_instr[31:0]
+@22
+TOP.tb_core.dut.ifid_instr_q[31:0]
+@200
+-Execute
+@22
+TOP.tb_core.dut.idex_pc_q[31:0]
+@22
+TOP.tb_core.dut.ex_alu_result[31:0]
+@22
+TOP.tb_core.dut.fwd_a_sel[1:0]
+@22
+TOP.tb_core.dut.fwd_b_sel[1:0]
+@28
+TOP.tb_core.dut.stall_if
+@200
+-Memory
+@28
+TOP.tb_core.dut.mem_stage_inst.access
+@28
+TOP.tb_core.dut.mem_stage_inst.dmem_inst.we
+@22
+TOP.tb_core.dut.exmem_alu_result_q[31:0]
+@22
+TOP.tb_core.dut.exmem_store_data_q[31:0]
+@22
+TOP.tb_core.dut.mem_rdata[31:0]
+@200
+-Writeback
+@22
+TOP.tb_core.retire_pc[31:0]
+@28
+TOP.tb_core.dut.wb_rd_we
+@24
+TOP.tb_core.dut.wb_rd_addr[4:0]
+@22
+TOP.tb_core.dut.wb_rd_data[31:0]
