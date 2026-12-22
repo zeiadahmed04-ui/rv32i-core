@@ -171,6 +171,15 @@ def assemble(source: str):
         op = parts[0].lower()
         args = [a.strip() for a in parts[1].split(",")] if len(parts) > 1 else []
 
+        if op == ".org":  # Pad with NOPs up to the given address
+            target = int(args[0], 0)
+            if target < pc or target % 4 != 0:
+                raise ValueError(f"Line {lineno}: bad .org address {args[0]}")
+            while pc < target:
+                items.append((lineno, pc, "addi", ["x0", "x0", "0"]))
+                pc += 4
+            continue
+
         for eop, eargs in expand_pseudo(op, args):
             items.append((lineno, pc, eop, eargs))
             pc += 4

@@ -5,7 +5,9 @@
 // references into the MEM/WB registers (memwb_*_q). Do not
 // rename those signals without updating tb/tb_core.sv.
 // ============================================================
-module core_top import rv32i_pkg::*; (
+module core_top import rv32i_pkg::*; #(
+    parameter logic [31:0] TRAP_VECTOR = 32'h0000_0100  // Exception handler PC
+) (
     input logic clk,
     input logic rst_n
 );
@@ -15,13 +17,16 @@ module core_top import rv32i_pkg::*; (
   logic        stall_if, stall_id, bubble_ex;
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
+  logic        exception_ex;       // Instruction in EX raises an exception
+  logic        redirect_ex;        // Jump, taken branch or exception
+  logic [31:0] redirect_target_ex;
 
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
-      .pc_sel_jump   (jump_taken_ex),
-      .pc_jump_target(jump_target_ex),
+      .pc_sel_jump   (redirect_ex),
+      .pc_jump_target(redirect_target_ex),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -35,7 +40,7 @@ module core_top import rv32i_pkg::*; (
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013; // NOP
-    end else if (jump_taken_ex) begin
+    end else if (redirect_ex) begin
       ifid_valid_q <= 1'b0;
       ifid_pc_q    <= 32'd0;
       ifid_instr_q <= 32'h0000_0013;
@@ -87,7 +92,7 @@ module core_top import rv32i_pkg::*; (
       idex_rs1_addr_q <= 5'd0;
       idex_rs2_addr_q <= 5'd0;
       idex_rd_addr_q  <= 5'd0;
-    end else if (jump_taken_ex || bubble_ex) begin
+    end else if (redirect_ex || bubble_ex) begin
       idex_valid_q    <= 1'b0;
       idex_ctrl_q     <= '0;
       idex_pc_q       <= 32'd0;
@@ -135,6 +140,37 @@ module core_top import rv32i_pkg::*; (
       .jump_taken    (jump_taken_ex)
   );
 
+  // ============ Exceptions (taken in EX) ============
+  // All causes are known by EX. Older instructions (in MEM and WB)
+  // complete; the faulting one and all younger ones are squashed.
+  logic misaligned;
+
+  assign misaligned = (idex_ctrl_q.mem_read || idex_ctrl_q.mem_write) &&
+                      (((idex_ctrl_q.mem_size == 2'b01) && ex_alu_result[0]) ||
+                       ((idex_ctrl_q.mem_size == 2'b10) && (ex_alu_result[1:0] != 2'b00)));
+
+  assign exception_ex = idex_valid_q &&
+                        (idex_ctrl_q.illegal || idex_ctrl_q.is_ecall || misaligned);
+
+  assign redirect_ex        = exception_ex || jump_taken_ex;
+  assign redirect_target_ex = exception_ex ? TRAP_VECTOR : jump_target_ex;
+
+  // Trap record for waveforms (same numbering as RISC-V mcause / mepc)
+  logic [31:0] trap_pc_q, trap_cause_q;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      trap_pc_q    <= 32'd0;
+      trap_cause_q <= 32'd0;
+    end else if (exception_ex) begin
+      trap_pc_q <= idex_pc_q;
+      if (idex_ctrl_q.illegal)       trap_cause_q <= 32'd2;   // Illegal instruction
+      else if (idex_ctrl_q.is_ecall) trap_cause_q <= 32'd11;  // ECALL
+      else if (idex_ctrl_q.mem_read) trap_cause_q <= 32'd4;   // Load misaligned
+      else                           trap_cause_q <= 32'd6;   // Store misaligned
+    end
+  end
+
   // ============== EX/MEM register ==============
   logic        exmem_valid_q;
   logic [31:0] exmem_store_data_q;
@@ -149,8 +185,8 @@ module core_top import rv32i_pkg::*; (
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
     end else begin
-      exmem_valid_q      <= idex_valid_q;
-      exmem_ctrl_q       <= idex_ctrl_q;
+      exmem_valid_q      <= idex_valid_q && !exception_ex;
+      exmem_ctrl_q       <= exception_ex ? '0 : idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
       exmem_store_data_q <= ex_store_data;
       exmem_pc4_q        <= idex_pc_q + 32'd4;
